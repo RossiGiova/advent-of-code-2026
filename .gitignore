@@ -1,0 +1,8 @@
+# Puzzle inputs and examples are not shared, as requested by Advent of Code
+*.txt
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
