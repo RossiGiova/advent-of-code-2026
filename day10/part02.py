@@ -1,7 +1,6 @@
+import heapq
 from collections import deque
 from math import prod
-
-import numpy as np
 
 with open("day10/test.txt") as file:
     blocks = file.read().strip().split("\n\n")
@@ -9,6 +8,7 @@ with open("day10/test.txt") as file:
 regions = [[list(line) for line in block.splitlines()] for block in blocks]
 
 DIRS = [(-1, 0), (1, 0), (0, -1), (0, 1)]
+INF = float("inf")
 
 
 def find_all(region, symbol):
@@ -44,8 +44,6 @@ def broadcast(region, positions, d):
 
 
 def build_automaton(region, robots):
-    # stati raggiungibili da un gruppo di robot che condividono una stanza:
-    # per ogni stato, dove porta ognuna delle 4 istruzioni e se è "tutti nei rifugi"
     start = tuple(robots)
     index = {start: 0}
     states = [start]
@@ -67,7 +65,6 @@ def build_automaton(region, robots):
 
 
 def minimize(trans, accept):
-    # unisce gli stati che si comportano allo stesso modo per qualunque sequenza di istruzioni
     block = [1 if a else 0 for a in accept]
     while True:
         keys = [(block[s],) + tuple(block[t] for t in trans[s]) for s in range(len(trans))]
@@ -76,7 +73,6 @@ def minimize(trans, accept):
         if len(ids) == len(set(block)):
             break
         block = new_block
-    # rinumera in ordine di visita dallo stato 0, così automi uguali hanno la stessa forma
     order = {block[0]: 0}
     queue = deque([0])
     new_trans, new_accept = [], []
@@ -94,10 +90,29 @@ def minimize(trans, accept):
     return new_trans, new_accept
 
 
+def distances_to_accept(trans, accept):
+    reverse = [[] for _ in trans]
+    for s, row in enumerate(trans):
+        for t in row:
+            reverse[t].append(s)
+    dist = [INF] * len(trans)
+    queue = deque()
+    for s, ok in enumerate(accept):
+        if ok:
+            dist[s] = 0
+            queue.append(s)
+    while queue:
+        t = queue.popleft()
+        for s in reverse[t]:
+            if dist[s] == INF:
+                dist[s] = dist[t] + 1
+                queue.append(s)
+    return dist
+
+
 def solve(region):
     robots = find_all(region, "@")
 
-    # raggruppa i robot per stanza
     groups = []
     for r in robots:
         for g in groups:
@@ -107,7 +122,6 @@ def solve(region):
         else:
             groups.append({"area": area_of(region, r), "robots": [r]})
 
-    # un automa minimo per ogni stanza; quelli identici contano una volta sola
     automata = []
     seen = set()
     for g in groups:
@@ -117,43 +131,32 @@ def solve(region):
             seen.add(key)
             automata.append((trans, accept))
 
-    # BFS sul prodotto degli automi, un livello alla volta, con numpy:
-    # ogni stato combinato è codificato come un unico intero (base mista)
-    sizes = [len(trans) for trans, _ in automata]
-    total = prod(sizes)
-    tables = [np.array(trans, dtype=np.int64) for trans, _ in automata]
-    accepts = [np.array(accept, dtype=bool) for _, accept in automata]
-    weights = []
-    w = 1
-    for size in reversed(sizes):
-        weights.append(w)
-        w *= size
-    weights.reverse()
+    to_goal = [distances_to_accept(trans, accept) for trans, accept in automata]
 
-    visited = np.zeros(1, dtype=np.int64)  # stati già visti, ordinati
-    frontier = np.zeros(1, dtype=np.int64)  # lo stato iniziale è (0, 0, ..., 0)
-    steps = 0
-    while frontier.size:
-        digits = [(frontier // wk) % size for wk, size in zip(weights, sizes)]
-        done = np.ones(frontier.size, dtype=bool)
-        for acc, dg in zip(accepts, digits):
-            done &= acc[dg]
-        if done.any():
-            return steps
-        candidates = []
+    def heuristic(state):
+        return max(dist[s] for dist, s in zip(to_goal, state))
+
+    start = tuple(0 for _ in automata)
+    if heuristic(start) == INF:
+        return None
+    best_g = {start: 0}
+    heap = [(heuristic(start), 0, start)]
+    while heap:
+        f, g, state = heapq.heappop(heap)
+        if g > best_g[state]:
+            continue  
+        if all(automata[k][1][s] for k, s in enumerate(state)):
+            return g
         for d in range(4):
-            code = np.zeros(frontier.size, dtype=np.int64)
-            for table, dg, wk in zip(tables, digits, weights):
-                code += table[dg, d] * wk
-            candidates.append(code)
-        nxt = np.unique(np.concatenate(candidates))
-        nxt = nxt[~np.isin(nxt, visited, assume_unique=True)]
-        visited = np.union1d(visited, nxt)
-        frontier = nxt
-        steps += 1
+            nxt = tuple(automata[k][0][s][d] for k, s in enumerate(state))
+            h = heuristic(nxt)
+            if h == INF:
+                continue  
+            if g + 1 < best_g.get(nxt, INF):
+                best_g[nxt] = g + 1
+                heapq.heappush(heap, (g + 1 + h, g + 1, nxt))
     return None
 
 
 minimums = [solve(region) for region in regions]
-print(minimums)
 print(prod(minimums))
